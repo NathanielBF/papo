@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Papo</title>
+<style>
+:root{--bg:#17212b;--side:#101820;--tile:#223140;--text:#e8eef4;--on:#35c2a1;--off:#e0566b}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:200px 1fr 260px;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
+aside,main,section{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}
+aside,section{background:var(--side)}
+button,input{font:inherit;color:inherit;background:var(--tile);border:0;border-radius:8px;padding:10px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+.ativo{background:var(--on);color:#06211a}.desligado{background:var(--off)}
+#grade{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;align-content:start}
+.tile{position:relative;aspect-ratio:16/9;background:var(--tile);border-radius:10px;overflow:hidden;display:grid;place-items:center}
+.tile video{position:absolute;width:100%;height:100%;object-fit:contain;opacity:0}
+.tile.cam video{opacity:1}.tile.cam b{display:none}
+.tile b{font-size:40px}
+.tile span{position:absolute;left:8px;bottom:8px;background:#000a;padding:3px 8px;border-radius:6px}
+#msgs{flex:1;overflow:auto;overflow-wrap:anywhere}
+#barra{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+@media(max-width:800px){body{grid-template-columns:1fr;height:auto}#msgs{max-height:200px}}
+</style>
+<aside>
+  <input id="nome" placeholder="Seu nome" maxlength="24" aria-label="Seu nome">
+  <strong>Salas de voz</strong>
+  <button data-sala="Geral">Geral</button>
+  <button data-sala="Jogos">Jogos</button>
+  <button data-sala="Estudos">Estudos</button>
+</aside>
+<main>
+  <div id="status" role="status">Digite seu nome e escolha uma sala.</div>
+  <div id="grade"></div>
+  <div id="barra">
+    <button id="mic" disabled>Desligar microfone</button>
+    <button id="cam" disabled>Ligar câmera</button>
+    <button id="tela" disabled>Compartilhar tela</button>
+    <button id="sair" disabled>Sair da sala</button>
+  </div>
+</main>
+<section>
+  <strong>Chat da sala</strong>
+  <div id="msgs"></div>
+  <form id="form"><input id="texto" placeholder="Mensagem" maxlength="500" style="width:100%"></form>
+</section>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const socket = io();
+const peers = new Map();
+const local = { audio: null, video: null };
+let room = null, busy = false, sharing = false;
+// Para redes mais restritas, adicione aqui um servidor TURN
+const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+function tile(id, name) {
+  const el = document.createElement('div');
+  el.className = 'tile'; el.id = 't-' + id;
+  el.innerHTML = '<b></b><video autoplay playsinline></video><span></span>';
+  el.dataset.name = name;
+  el.querySelector('b').textContent = (name[0] || '?').toUpperCase();
+  el.querySelector('video').muted = id === 'eu';
+  $('grade').append(el);
+  return el;
+}
+function setState(id, mic, cam) {
+  const el = $('t-' + id);
+  if (!el) return;
+  el.classList.toggle('cam', cam);
+  el.querySelector('span').textContent = el.dataset.name + (mic ? '' : ' (mudo)');
+}
+function createPeer(id, name) {
+  const pc = new RTCPeerConnection(config), stream = new MediaStream();
+  peers.set(id, pc);
+  const video = tile(id, name).querySelector('video');
+  pc.ontrack = e => { stream.addTrack(e.track); video.srcObject = stream; video.play().catch(() => {}); };
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', { to: id, data: { candidate: e.candidate } });
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') $('status').textContent = `Não foi possível conectar com ${name}. A rede pode exigir um servidor TURN.`;
+  };
+  return pc;
+}
+function removePeer(id) {
+  peers.get(id)?.close(); peers.delete(id); $('t-' + id)?.remove();
+}
+function refresh() {
+  const mic = !!local.audio?.enabled, cam = !!local.video;
+  setState('eu', mic, cam);
+  $('mic').textContent = mic ? 'Desligar microfone' : 'Ligar microfone';
+  $('mic').className = room && !mic ? 'desligado' : '';
+  $('cam').textContent = cam && !sharing ? 'Desligar câmera' : 'Ligar câmera';
+  $('cam').className = cam && !sharing ? 'ativo' : '';
+  $('tela').textContent = sharing ? 'Parar de compartilhar' : 'Compartilhar tela';
+  $('tela').className = sharing ? 'ativo' : '';
+  ['mic', 'cam', 'tela', 'sair'].forEach(i => $(i).disabled = !room);
+  if (!navigator.mediaDevices?.getDisplayMedia) $('tela').disabled = true;
+  document.querySelectorAll('[data-sala]').forEach(b => b.className = b.dataset.sala === room ? 'ativo' : '');
+  if (room) socket.emit('state', { mic, cam });
+}
+function leave() {
+  socket.emit('leave');
+  [...peers.keys()].forEach(removePeer);
+  local.audio?.stop(); local.video?.stop();
+  local.audio = local.video = null; room = null; sharing = false;
+  $('grade').textContent = ''; $('msgs').textContent = '';
+  $('status').textContent = 'Digite seu nome e escolha uma sala.';
+  refresh();
+}
+async function getTrack(kind) {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ [kind]: true });
+    return s.getTracks()[0];
+  } catch {
+    $('status').textContent = `Sem acesso ${kind === 'audio' ? 'ao microfone' : 'à câmera'}. Libere a permissão no navegador (use localhost ou HTTPS).`;
+    return null;
+  }
+}
+async function join(name) {
+  if (busy || name === room) return;
+  const me = $('nome').value.trim();
+  if (!me) return $('nome').focus();
+  busy = true;
+  leave();
+  $('status').textContent = 'Sala ' + name;
+  local.audio = await getTrack('audio');
+  room = name;
+  const el = tile('eu', me);
+  el.querySelector('video').style.transform = 'scaleX(-1)';
+  socket.emit('join', { room, name: me, mic: !!local.audio, cam: false });
+  refresh();
+  busy = false;
+}
+socket.on('peers', async list => {
+  for (const p of list) {
+    const pc = createPeer(p.id, p.name);
+    setState(p.id, p.mic, p.cam);
+    for (const kind of ['audio', 'video']) {
+      const t = pc.addTransceiver(kind, { direction: 'sendrecv' });
+      t.sender.replaceTrack(local[kind]);
+    }
+    await pc.setLocalDescription();
+    socket.emit('signal', { to: p.id, data: { description: pc.localDescription } });
+  }
+});
+socket.on('signal', async ({ from, name, data }) => {
+  if (!room) return;
+  let pc = peers.get(from);
+  if (data.description?.type === 'offer') {
+    pc = createPeer(from, name);
+    await pc.setRemoteDescription(data.description);
+    for (const t of pc.getTransceivers()) {
+      t.direction = 'sendrecv';
+      await t.sender.replaceTrack(local[t.receiver.track.kind]);
+    }
+    await pc.setLocalDescription();
+    socket.emit('signal', { to: from, data: { description: pc.localDescription } });
+    socket.emit('state', { mic: !!local.audio?.enabled, cam: !!local.video });
+  } else if (data.description) await pc?.setRemoteDescription(data.description);
+  else if (data.candidate) await pc?.addIceCandidate(data.candidate).catch(() => {});
+});
+socket.on('state', s => setState(s.id, s.mic, s.cam));
+socket.on('left', removePeer);
+socket.on('disconnect', () => { leave(); $('status').textContent = 'Conexão perdida. Entre na sala novamente.'; });
+socket.on('chat', m => {
+  const p = document.createElement('p');
+  p.textContent = `${m.name}: ${m.text}`;
+  $('msgs').append(p); $('msgs').scrollTop = 1e9;
+});
+function send(kind) {
+  for (const pc of peers.values())
+    pc.getTransceivers().find(t => t.receiver.track.kind === kind)?.sender.replaceTrack(local[kind]);
+}
+$('mic').onclick = async () => {
+  if (local.audio) local.audio.enabled = !local.audio.enabled;
+  else { local.audio = await getTrack('audio'); send('audio'); }
+  refresh();
+};
+function setVideo(track, isScreen) {
+  local.video?.stop();
+  local.video = track; sharing = !!track && isScreen;
+  const v = $('t-eu').querySelector('video');
+  v.srcObject = track ? new MediaStream([track]) : null;
+  v.style.transform = sharing ? '' : 'scaleX(-1)';
+  send('video'); refresh();
+}
+$('cam').onclick = async () => {
+  if (local.video && !sharing) return setVideo(null);
+  const current = room, track = await getTrack('video');
+  if (room !== current) return track?.stop();
+  if (track) setVideo(track, false);
+};
+$('tela').onclick = async () => {
+  if (sharing) return setVideo(null);
+  const current = room;
+  let track;
+  try { track = (await navigator.mediaDevices.getDisplayMedia({ video: true })).getVideoTracks()[0]; }
+  catch { return; }
+  if (room !== current) return track.stop();
+  track.onended = () => { if (local.video === track) setVideo(null); };
+  setVideo(track, true);
+};
+$('sair').onclick = leave;
+document.querySelectorAll('[data-sala]').forEach(b => b.onclick = () => join(b.dataset.sala));
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if (room && $('texto').value.trim()) { socket.emit('chat', $('texto').value.trim()); $('texto').value = ''; }
+};
+</script>
+</html>
