@@ -2,7 +2,38 @@ const express = require('express');
 const app = express();
 const http = require('http').createServer(app);
 const io = require('socket.io')(http);
+// Senha de acesso, definida na variável de ambiente SENHA
+function auth(req, res, next) {
+  const senha = process.env.SENHA;
+  if (!senha) return next();
+  const basic = (req.headers.authorization || '').split(' ')[1] || '';
+  const texto = Buffer.from(basic, 'base64').toString();
+  if (texto.slice(texto.indexOf(':') + 1) === senha) return next();
+  res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Papo", charset="UTF-8"' });
+  res.end('Senha necessaria');
+}
+app.use(auth);
+io.engine.use(auth);
 app.use(express.static(__dirname + '/public'));
+
+// Gera credenciais TURN temporárias da Cloudflare (as chaves ficam só no servidor)
+app.get('/ice', async (req, res) => {
+  const { TURN_KEY_ID: id, TURN_KEY_API_TOKEN: token } = process.env;
+  const fallback = { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] };
+  if (!id || !token) return res.json(fallback);
+  try {
+    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${id}/credentials/generate-ice-servers`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl: 86400 })
+    });
+    if (!r.ok) throw new Error('Cloudflare respondeu ' + r.status);
+    res.json(await r.json());
+  } catch (e) {
+    console.error(e.message);
+    res.json(fallback);
+  }
+});
 
 io.on('connection', s => {
   const peer = id => io.sockets.sockets.get(id);
