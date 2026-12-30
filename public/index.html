@@ -4,27 +4,42 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Papo</title>
 <style>
-:root{--bg:#17212b;--side:#101820;--tile:#223140;--text:#e8eef4;--on:#35c2a1;--off:#e0566b}
+:root{color-scheme:dark;--bg:#0f1220;--side:#161a2c;--card:#1f2440;--line:#2c3258;--text:#eef0ff;--soft:#9aa0c3;--on:#8b7cff;--off:#f0566f}
 *{box-sizing:border-box}
-body{margin:0;height:100dvh;display:grid;grid-template-columns:200px 1fr 260px;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
-aside,main,section{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}
-aside,section{background:var(--side)}
-button,input{font:inherit;color:inherit;background:var(--tile);border:0;border-radius:8px;padding:10px}
-button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
-.ativo{background:var(--on);color:#06211a}.desligado{background:var(--off)}
-#grade{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;align-content:start}
-.tile{position:relative;aspect-ratio:16/9;background:var(--tile);border-radius:10px;overflow:hidden;display:grid;place-items:center}
-.tile video{position:absolute;width:100%;height:100%;object-fit:contain;opacity:0}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:230px 1fr 290px;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",system-ui,sans-serif}
+aside,main,section{padding:16px;display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
+aside{background:var(--side);border-right:1px solid var(--line)}
+section{background:var(--side);border-left:1px solid var(--line)}
+h1{margin:0 0 8px;font-size:26px;letter-spacing:-.5px}h1::after{content:".";color:var(--on)}
+h2{margin:8px 0 0;font-size:13px;color:var(--soft);font-weight:600}
+button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+button{cursor:pointer;transition:background .15s,transform .15s}
+button:hover:enabled{background:var(--line);transform:translateY(-1px)}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+[data-sala]{text-align:left;background:transparent;border-color:transparent}
+[data-sala]::before{content:"🔊";margin-right:10px}
+button.ativo,button.ativo:hover:enabled{background:var(--on);border-color:var(--on);color:#100b33;font-weight:600}
+button.desligado,button.desligado:hover:enabled,#sair:enabled{background:var(--off);border-color:var(--off);color:#2a0009;font-weight:600}
+#status{color:var(--soft)}
+#grade{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-content:center}
+#grade:empty::after{content:"🎧  Escolha uma sala para começar a conversar";grid-column:1/-1;text-align:center;color:var(--soft);font-size:18px}
+.tile{position:relative;aspect-ratio:16/9;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;display:grid;place-items:center}
+.tile video{position:absolute;width:100%;height:100%;object-fit:contain;opacity:0;background:#000}
 .tile.cam video{opacity:1}.tile.cam b{display:none}
-.tile b{font-size:40px}
-.tile span{position:absolute;left:8px;bottom:8px;background:#000a;padding:3px 8px;border-radius:6px}
-#msgs{flex:1;overflow:auto;overflow-wrap:anywhere}
-#barra{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-@media(max-width:800px){body{grid-template-columns:1fr;height:auto}#msgs{max-height:200px}}
+.tile b{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;font-size:32px;background:hsl(var(--h) 70% 72%);color:#14162a}
+.tile span{position:absolute;left:10px;bottom:10px;background:#0009;padding:4px 10px;border-radius:99px;font-size:13px}
+#barra{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-self:center;background:var(--side);border:1px solid var(--line);padding:10px;border-radius:20px}
+#msgs{flex:1;overflow:auto;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:8px}
+#msgs p{margin:0;background:var(--card);padding:8px 12px;border-radius:12px}
+#msgs strong{display:block;font-size:13px;color:var(--on)}
+input{width:100%}
+@media(max-width:850px){body{grid-template-columns:1fr;height:auto;min-height:100dvh}#msgs{max-height:240px}#grade{min-height:220px}}
 </style>
 <aside>
+  <h1>Papo</h1>
   <input id="nome" placeholder="Seu nome" maxlength="24" aria-label="Seu nome">
-  <strong>Salas de voz</strong>
+  <h2>Salas de voz</h2>
   <button data-sala="Geral">Geral</button>
   <button data-sala="Jogos">Jogos</button>
   <button data-sala="Estudos">Estudos</button>
@@ -40,9 +55,9 @@ button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
   </div>
 </main>
 <section>
-  <strong>Chat da sala</strong>
+  <h2>Chat da sala</h2>
   <div id="msgs"></div>
-  <form id="form"><input id="texto" placeholder="Mensagem" maxlength="500" style="width:100%"></form>
+  <form id="form"><input id="texto" placeholder="Mensagem" maxlength="500"></form>
 </section>
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -59,6 +74,7 @@ function tile(id, name) {
   el.className = 'tile'; el.id = 't-' + id;
   el.innerHTML = '<b></b><video autoplay playsinline></video><span></span>';
   el.dataset.name = name;
+  el.style.setProperty('--h', [...name].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
   el.querySelector('b').textContent = (name[0] || '?').toUpperCase();
   el.querySelector('video').muted = id === 'eu';
   $('grade').append(el);
@@ -123,6 +139,10 @@ async function join(name) {
   busy = true;
   leave();
   $('status').textContent = 'Sala ' + name;
+  try {
+    const { iceServers } = await (await fetch('/ice')).json();
+    config.iceServers = [].concat(iceServers);
+  } catch {}
   local.audio = await getTrack('audio');
   room = name;
   const el = tile('eu', me);
@@ -164,7 +184,9 @@ socket.on('left', removePeer);
 socket.on('disconnect', () => { leave(); $('status').textContent = 'Conexão perdida. Entre na sala novamente.'; });
 socket.on('chat', m => {
   const p = document.createElement('p');
-  p.textContent = `${m.name}: ${m.text}`;
+  const autor = document.createElement('strong');
+  autor.textContent = m.name;
+  p.append(autor, m.text);
   $('msgs').append(p); $('msgs').scrollTop = 1e9;
 });
 function send(kind) {
